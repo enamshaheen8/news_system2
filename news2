@@ -1,0 +1,1498 @@
+<?php
+//بيحفظ المحتوى بالذاكرة المؤقتة بدل ما يرسلو للمتصفح مباشرة 
+ob_start();
+session_start();
+
+// تكوين الاتصال بقاعدة البيانات
+//عرفنا المتغيرات الاتصال بقاعدة البيانات 
+$host = 'localhost';
+$dbname = 'news_system2';
+$username = 'root';
+$password = '';
+
+try {
+    $pdo = new PDO("mysql:host=$host;dbname=$dbname;charset=utf8", $username, $password);
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+} catch(PDOException $e) {
+    die("Connection failed: " . $e->getMessage());
+}
+
+// دالة بتتحقق من تسجيل الدخول
+function isLoggedIn() {
+    //بتتحقق ان كان المتغير موجود بتعمل عملية جلب لل اي دي للمستخدم من الداتا بيز وبترجع true 
+    //ان كان المستخدم مسجل دخول 
+    return isset($_SESSION['user_id']);
+}
+
+// هاي الدالة ان ما كان المستخدم مسجل دخول بتوجو لصفحة تسجيل الدخول 
+function redirectIfNotLoggedIn() {
+    if (!isLoggedIn()) {
+        header("Location: ?page=login");
+        exit();
+    }
+}
+
+//دالة بتنظف البيانات المدخلة
+function clean($data) {
+    //بتزيل المسافات من البداية والنهاية
+    $data = trim($data);
+    // بتزيل الشرطة المايلة
+    $data = stripslashes($data);
+    $data = htmlspecialchars($data);
+    // بترجع بعدين البيانات نظيفة
+    return $data;
+}
+
+//دالة رفع الصور 
+function uploadImage($file) {
+    // حطيت المسار خزنتو بمتغير عشان يسهل جلبو بأي مكان بعدين
+    $target_dir = "C/Users/hp/Decuments/webphoto";
+    
+    //بتتحقق ان كان المجلد موجود
+    if (!file_exists($target_dir)) {
+        //هاي بتنشئو (المجلد) لو ما كان موجود بس هوا موجود وخزناه بمتغير فوق
+        mkdir($target_dir, 0777, true);
+    }
+    
+    $file_name = time() . '_' . basename($file["name"]);
+    $target_file = $target_dir . $file_name;
+    $uploadOk = 1;
+    $imageFileType = strtolower(pathinfo($target_file, PATHINFO_EXTENSION));
+    
+    //بتتحقق ان كان الملف صورة 
+    $check = getimagesize($file["tmp_name"]);
+    // لو رجع خطأ 
+    if($check === false) {
+        //حيطلع مسج انو الملف  (ليس صورة)
+        return ["success" => false, "message" => "الملف ليس صورة."];
+    }
+    
+    // (5MB) بتحقق من حجم الملف اكتر اشي 
+    if ($file["size"] > 5000000) {
+        //ان كان اكتر من هيك رح يبعت مسج (عذرا الملف كبير جدا) 
+        return ["success" => false, "message" => "عذراً، الملف كبير جداً."];
+    }
+    
+    //بتحقق من نوع الملف (الصورة) المسموح رفعو 
+    //الي هما (jpg,png,jpeg,gif)
+    if($imageFileType != "jpg" && $imageFileType != "png" && $imageFileType != "jpeg" && $imageFileType != "gif") {
+        //ان رجع خطأ يسمح فقط بملفات (png,jpg,jpeg,gif)
+        return ["success" => false, "message" => "عذراً، يُسمح فقط بملفات JPG و JPEG و PNG و GIF."];
+    }
+    
+    // بتنقل الملف من المجلد المؤقت الى المجلد المطلوب 
+    if (move_uploaded_file($file["tmp_name"], $target_file)) {
+        //لو تمت العملية حيطلع انو نجحت ويحكيلي وين نقل الملف 
+        return ["success" => true, "file_path" => $target_file];
+        // لو ما نجحت حيرجع خطأ ويطلع رسالة عذرا حدث خطأ اثناء رفع الملف 
+    } else {
+        return ["success" => false, "message" => "عذراً، حدث خطأ أثناء رفع الملف."];
+    }
+}
+
+// التعامل مع النماذج المرسلة
+if ($_SERVER["REQUEST_METHOD"] == "POST") {
+    // نموذج تسجيل الدخول
+    // بتأكد ان اليوزر ضغط على زر لوجين
+    if (isset($_POST['login'])) {
+        // هاي بتنظف الإيميل الي دخلو اليوزر 
+        $email = clean($_POST['email']);
+        // هنا هاي بتاخد الباسورد بدون تنظيف لإنو الباسورد ممكن يكون في رموز ما بنفع نظفو 
+        $password = $_POST['password'];
+        
+        // بنحضر الاستعلام 
+        $stmt = $pdo->prepare("SELECT id, name, password FROM users WHERE email = ?");
+        //تنفيذ الاستعلام 
+        $stmt->execute([$email]);
+        //جلب النتيجة من الداتا بيز 
+        $user = $stmt->fetch(PDO::FETCH_ASSOC);
+        
+        //حيشوف ان اليوزر موجود ولا لا 
+        // وحيشوف ان الباسورد الي دخلو مطابق لليوزر الي دخلو انو الباسورد هاد لنفس اليوزر الي دخلو
+        if ($user && password_verify($password, $user['password'])) {
+            $_SESSION['user_id'] = $user['id'];
+            $_SESSION['user_name'] = $user['name'];
+            // هنا بتوجه بعد التسجيل الى الداش بورد 
+            header("Location: ?page=dashboard");
+            exit();
+            // لو كان في غلط بإحدى البيانات السابقة الي هيا الإيميل او الباسورد حيطلع نتيجة انو (البريد الالكتروني او كلمة المرور غير صحيحة)
+        } else {
+            $login_error = "البريد الإلكتروني أو كلمة المرور غير صحيحة";
+        }
+    }
+    
+    // نموذج إنشاء حساب
+    if (isset($_POST['register'])) {
+        //بينظف الاسم من المسافات وغيرو
+        $name = clean($_POST['name']);
+        // برضو بينظف الايميل من المسافات البداية والنهاية وغيرو 
+        $email = clean($_POST['email']);
+        // الباسورد بيتاخد زي مهوا ما بنعملو تنظيف
+        $password = $_POST['password'];
+        $confirm_password = $_POST['confirm_password'];
+        
+        $register_errors = [];
+        
+        // التحقق من صحة المدخلات
+        //لو رجعت صح يعني الاسم فاضي وبدو يطلع رسالة الاسم مطلوب
+        if (empty($name)) {
+            $register_errors[] = "الاسم مطلوب";
+        }
+        
+        // بيتأكد انو حقل الايميل مش فاضي 
+        //لانولو كان فاضي حيطلع رسالة البريد الالكتروني مطلوب 
+        // يعني لو رجع صح يعني فاضي وبدو يطلع الرسالة لو رجع خطا يعني مش فاضي 
+        if (empty($email)) {
+            $register_errors[] = "البريد الإلكتروني مطلوب";
+            // لو رجع خطأ يعني الايميل مش فاضي بدو يروح ل elseif
+            // عشان يتأكد من صحة الصيغة
+            //لو كانت صيغة الايميل مش صح حيطلع مسج انو صيغة البريد غير صحيحة 
+        } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $register_errors[] = "صيغة البريد الإلكتروني غير صحيحة";
+        }
+        
+        // بيتاكد ان الباسورد مش فاضي 
+        if (empty($password)) {
+        // لو رجع صح يعني فاضي وبدو يطلع مسج كلمة المرور مطلوبة
+            $register_errors[] = "كلمة المرور مطلوبة";
+            //  6 لو رجع خطأ بروح على الشرط الي بعدو يتأكد انو طول النص اقل من 
+            // 6 هنا دالة بتقيس طول النص لو كان اكثر من 
+            // حتطبع رسالة كلمة المرور يجب ان تكون على الاقل 6 احرف 
+        } elseif (strlen($password) < 6) {
+            $register_errors[] = "كلمة المرور يجب أن تكون على الأقل 6 أحرف";
+        }
+        
+        // بيقارن حقل الباسورد بحقل تأكيد الباسورد 
+        //بيرجع صح لو كانت البيانات مختلفة 
+        //لو كانت مختلفة حيطلع رسالة "كلمات المرور غير متطابقة 
+        if ($password !== $confirm_password) {
+            $register_errors[] = "كلمات المرور غير متطابقة";
+        }
+        
+        // التحقق من وجود البريد الإلكتروني
+        //
+        $stmt = $pdo->prepare("SELECT id FROM users WHERE email = ?");
+        // بينفذ الاستعلام مع تمرير قيمة البريد 
+        $stmt->execute([$email]);
+        // بيرجع عدد الصفوق الي بتطابق الاستعلام لو كان اكبر من صفر يعني وجد مستخدم بنفس البريد 
+        if ($stmt->rowCount() > 0) {
+            $register_errors[] = "البريد الإلكتروني مستخدم بالفعل";
+        }
+        
+        // ان ما كان في اخطاء بينشئ حساب 
+        if (empty($register_errors)) {
+            // هنا عشان يتم تشفير كلمة المرور في حالة صار اختراق لقاعدة البيانات
+            $hashed_password = password_hash($password, PASSWORD_DEFAULT);
+            // ادراج بيانات جديدة في جدول المستخدمين
+            $stmt = $pdo->prepare("INSERT INTO users (name, email, password) VALUES (?, ?, ?)");
+            //بترجع صح ان تم ادراج البيانات فيها 
+            // وبترجع خطا ان ما تم ادراج البيانات 
+            if ($stmt->execute([$name, $email, $hashed_password])) {
+                $_SESSION['user_id'] = $pdo->lastInsertId();
+                $_SESSION['user_name'] = $name;
+                header("Location: ?page=dashboard");
+                exit();
+            } else {
+                $register_errors[] = "حدث خطأ أثناء إنشاء الحساب";
+            }
+        }
+    }
+    
+    // نموذج إضافة فئة
+    if (isset($_POST['add_category'])) {
+        // هنا بتوجه اليوزر لتسجيل الدخول لو كان مش مسجل عشان تحمي عدم ادخال اي فئة من غير المسجلين
+        redirectIfNotLoggedIn();
+        
+        $category_name = clean($_POST['category_name']);
+        //"لو كان فارغ يعني رجع صح رح يطلع لليوزر رسالة "اسم الفئة مطلوب 
+        if (empty($category_name)) {
+            $category_error = "اسم الفئة مطلوب";
+            //لو رجع خطأ حيضيف سجل جديد في جدول الفئات 
+        } else {
+            $stmt = $pdo->prepare("INSERT INTO categories (name) VALUES (?)");
+            // بينفذ الاستعلام مع اسم الفئة ان نجح الادراج بيرجع صح وان فشل بيرجع خطأ
+            if ($stmt->execute([$category_name])) {
+                // ان نجح الادخال بيعيد التوجه لصفحة الفئات عشان يعرض الفئة المضافة مع القديم لو كان في لو ما كان بيعرضها لحالها 
+                header("Location: ?page=categories");
+                exit();
+                // ان فشل الادراج حيطلع رسالة خطأ اثناء اضافة الفئة
+            } else {
+                $category_error = "حدث خطأ أثناء إضافة الفئة";
+            }
+        }
+    }
+    
+    // نموذج إضافة خبر
+    // "الوظيفة بتتحقق ان تم الضغط على زر "اضافة خبر 
+    if (isset($_POST['add_news'])) {
+        redirectIfNotLoggedIn();
+         //هنا بنظف البيانات المدخلة
+        $title = clean($_POST['title']);
+        $category_id = clean($_POST['category_id']);
+        $details = clean($_POST['details']);
+        $user_id = $_SESSION['user_id'];
+        // جمعت كل اخطاء التحقق في مصفوفة وحدة 
+        $news_errors = [];
+        
+        // بيتحقق انهم مش فارغين
+        if (empty($title)) {
+            $news_errors[] = "عنوان الخبر مطلوب";
+        }
+        
+        if (empty($category_id)) {
+            $news_errors[] = "الفئة مطلوبة";
+        }
+        
+        if (empty($details)) {
+            $news_errors[] = "تفاصيل الخبر مطلوبة";
+        }
+        
+        //مصفوفة بتحتوي على تفاصيل الملف المرفوع
+        if (!isset($_FILES['image']) || $_FILES['image']['error'] == UPLOAD_ERR_NO_FILE) {
+            $news_errors[] = "صورة الخبر مطلوبة";
+        }
+        // ان ما كان في اخطاء بالتحقق 
+        if (empty($news_errors)) {
+            //هاي الدالة بتقوم برفع الملف وتحقق من صحته 
+            $upload_result = uploadImage($_FILES['image']);
+            
+            if ($upload_result['success']) {
+                $image_path = $upload_result['file_path'];
+                
+                $stmt = $pdo->prepare("INSERT INTO news (title, category_id, details, image, user_id) VALUES (?, ?, ?, ?, ?)");
+                if ($stmt->execute([$title, $category_id, $details, $image_path, $user_id])) {
+                    header("Location: ?page=news");
+                    exit();
+                } else {
+                    $news_errors[] = "حدث خطأ أثناء إضافة الخبر";
+                }
+            } else {
+                $news_errors[] = $upload_result['message'];
+            }
+        }
+    }
+    
+    // نموذج تعديل خبر
+    
+    if (isset($_POST['edit_news'])) {
+        redirectIfNotLoggedIn();
+        
+       
+        $news_id = clean($_POST['news_id']);
+        $title = clean($_POST['title']);
+        $category_id = clean($_POST['category_id']);
+        $details = clean($_POST['details']);
+        
+        $edit_errors = [];
+        
+        if (empty($title)) {
+            $edit_errors[] = "عنوان الخبر مطلوب";
+        }
+        
+        if (empty($category_id)) {
+            $edit_errors[] = "الفئة مطلوبة";
+        }
+        
+        if (empty($details)) {
+            $edit_errors[] = "تفاصيل الخبر مطلوبة";
+        }
+        
+        if (empty($edit_errors)) {
+            // التحقق مما إذا تم تحميل صورة جديدة
+            if (isset($_FILES['image']) && $_FILES['image']['error'] != UPLOAD_ERR_NO_FILE) {
+                $upload_result = uploadImage($_FILES['image']);
+                
+                if ($upload_result['success']) {
+                    $image_path = $upload_result['file_path'];
+                    
+                    $stmt = $pdo->prepare("UPDATE news SET title = ?, category_id = ?, details = ?, image = ? WHERE id = ? AND user_id = ?");
+                    if ($stmt->execute([$title, $category_id, $details, $image_path, $news_id, $_SESSION['user_id']])) {
+                        header("Location: ?page=news");
+                        exit();
+                    } else {
+                        $edit_errors[] = "حدث خطأ أثناء تعديل الخبر";
+                    }
+                } else {
+                    $edit_errors[] = $upload_result['message'];
+                }
+            } else {
+                // تحديث الخبر بدون تغيير الصورة
+                $stmt = $pdo->prepare("UPDATE news SET title = ?, category_id = ?, details = ? WHERE id = ? AND user_id = ?");
+                if ($stmt->execute([$title, $category_id, $details, $news_id, $_SESSION['user_id']])) {
+                    header("Location: ?page=news");
+                    exit();
+                } else {
+                    $edit_errors[] = "حدث خطأ أثناء تعديل الخبر";
+                }
+            }
+        }
+    }
+}
+
+// التعامل مع طلبات الحذف والاستعادة
+if (isset($_GET['action'])) {
+    redirectIfNotLoggedIn();
+    
+    if ($_GET['action'] == 'delete' && isset($_GET['id'])) {
+        $news_id = clean($_GET['id']);
+        
+        $stmt = $pdo->prepare("UPDATE news SET is_deleted = 1 WHERE id = ? AND user_id = ?");
+        if ($stmt->execute([$news_id, $_SESSION['user_id']])) {
+            header("Location: ?page=news");
+            exit();
+        }
+    }
+    
+    if ($_GET['action'] == 'restore' && isset($_GET['id'])) {
+        $news_id = clean($_GET['id']);
+        
+        $stmt = $pdo->prepare("UPDATE news SET is_deleted = 0 WHERE id = ? AND user_id = ?");
+        if ($stmt->execute([$news_id, $_SESSION['user_id']])) {
+            header("Location: ?page=deleted_news");
+            exit();
+        }
+    }
+}
+
+// تحديد الصفحة الحالية
+$page = isset($_GET['page']) ? $_GET['page'] : 'login';
+?>
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>نظام إدارة الأخبار</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700&display=swap" rel="stylesheet">
+    
+    <style>
+        
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: "Cairo", Arial, sans-serif;
+        }
+        
+        body {
+            background-color: #ffffff;
+            color: #333;
+            direction: rtl;
+            line-height: 1.6;
+        }
+        
+        .container {
+            width: 100%;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        
+        .header {
+            background: linear-gradient(135deg, #8B0000, #A52A2A);
+            color: white;
+            padding: 20px 0;
+            text-align: center;
+            margin-bottom: 25px;
+            border-radius: 10px;
+            box-shadow: 0 4px 15px rgba(139, 0, 0, 0.1);
+        }
+        
+        .header h1 {
+            color: white; /* تغيير لون العنوان إلى الأبيض */
+        }
+        
+        .form-container {
+            background-color: #f8f9fa;
+            padding: 25px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+            margin-bottom: 25px;
+            border: 1px solid #e0e0e0;
+        }
+        
+        .form-group {
+            margin-bottom: 20px;
+        }
+        
+        .form-group label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: bold;
+            color: #8B0000;
+            font-size: 16px;
+        }
+        
+        .form-control {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #ddd;
+            border-radius: 8px;
+            font-size: 16px;
+            background-color: #fff;
+            color: #333;
+            transition: border-color 0.3s;
+        }
+        
+        .form-control:focus {
+            border-color: #8B0000;
+            outline: none;
+            box-shadow: 0 0 8px rgba(139, 0, 0, 0.1);
+        }
+        
+        .btn {
+            padding: 12px 20px;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 16px;
+            font-weight: bold;
+            text-decoration: none;
+            display: inline-block;
+            text-align: center;
+            transition: all 0.3s;
+            margin: 5px;
+        }
+        
+        .btn-primary {
+            background: linear-gradient(135deg, #8B0000, #A52A2A);
+            color: white;
+        }
+        
+        .btn-primary:hover {
+            background: linear-gradient(135deg, #A52A2A, #8B0000);
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(139, 0, 0, 0.2);
+        }
+        
+        .btn-danger {
+            background: linear-gradient(135deg, #DC143C, #B22222);
+            color: white;
+        }
+        
+        .btn-danger:hover {
+            background: linear-gradient(135deg, #B22222, #DC143C);
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(220, 20, 60, 0.2);
+        }
+        
+        .btn-success {
+            background: linear-gradient(135deg, #28a745, #218838);
+            color: white;
+        }
+        
+        .btn-success:hover {
+            background: linear-gradient(135deg, #218838, #28a745);
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(40, 167, 69, 0.2);
+        }
+        
+        .btn-warning {
+            background: linear-gradient(135deg, #ffc107, #e0a800);
+            color: #212529;
+        }
+        
+        .btn-warning:hover {
+            background: linear-gradient(135deg, #e0a800, #ffc107);
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(255, 193, 7, 0.2);
+        }
+        
+        .btn-info {
+            background: linear-gradient(135deg, #17a2b8, #138496);
+            color: white;
+        }
+        
+        .btn-info:hover {
+            background: linear-gradient(135deg, #138496, #17a2b8);
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(23, 162, 184, 0.2);
+        }
+        
+        .alert {
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            border: 1px solid;
+        }
+        
+        .alert-danger {
+            background-color: #f8d7da;
+            color: #721c24;
+            border-color: #f5c6cb;
+        }
+        
+        .alert-success {
+            background-color: #d4edda;
+            color: #155724;
+            border-color: #c3e6cb;
+        }
+        
+        .table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 25px;
+            background-color: #fff;
+            border-radius: 10px;
+            overflow: hidden;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+        }
+        
+        .table th, .table td {
+            padding: 15px;
+            text-align: right;
+            border-bottom: 1px solid #e0e0e0;
+        }
+        
+        .table th {
+            background: linear-gradient(135deg, #8B0000, #A52A2A);
+            color: white;
+            font-weight: bold;
+        }
+        
+        .table tr:hover {
+            background-color: #f8f9fa;
+        }
+        
+        .table tr:last-child td {
+            border-bottom: none;
+        }
+        
+        .navbar {
+            background: linear-gradient(135deg, #8B0000, #A52A2A);
+            padding: 15px 0;
+            margin-bottom: 25px;
+            border-radius: 10px;
+            box-shadow: 0 4px 15px rgba(139, 0, 0, 0.1);
+        }
+        
+        .navbar ul {
+            list-style-type: none;
+            display: flex;
+            justify-content: center;
+            flex-wrap: wrap;
+            margin: 0;
+            padding: 0;
+        }
+        
+        .navbar li {
+            margin: 0 15px;
+        }
+        
+        .navbar a {
+            color: white;
+            text-decoration: none;
+            padding: 10px 20px;
+            display: block;
+            border-radius: 6px;
+            transition: all 0.3s;
+            font-weight: bold;
+        }
+        
+        .navbar a:hover {
+            background-color: rgba(255, 255, 255, 0.2);
+            transform: translateY(-2px);
+        }
+        
+        .news-image {
+            max-width: 100px;
+            max-height: 100px;
+            object-fit: cover;
+            border-radius: 6px;
+            border: 2px solid #e0e0e0;
+        }
+        
+        .news-details {
+            max-width: 300px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        
+        .logout {
+            text-align: left;
+            margin-bottom: 20px;
+        }
+        
+        .logout a {
+            color: #8B0000;
+            text-decoration: none;
+            font-weight: bold;
+            padding: 8px 15px;
+            border-radius: 6px;
+            transition: all 0.3s;
+            background-color: #f8f9fa;
+            border: 1px solid #e0e0e0;
+        }
+        
+        .logout a:hover {
+            background-color: #8B0000;
+            color: white;
+            text-decoration: none;
+        }
+        
+        .dashboard-stats {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 30px;
+            gap: 20px;
+        }
+        
+        .stat-card {
+            background: linear-gradient(135deg, #8B0000, #A52A2A);
+            color: white;
+            padding: 25px;
+            border-radius: 10px;
+            flex: 1;
+            text-align: center;
+            box-shadow: 0 4px 15px rgba(139, 0, 0, 0.1);
+            transition: transform 0.3s;
+        }
+        
+        .stat-card:hover {
+            transform: translateY(-5px);
+        }
+        
+        .stat-card h3 {
+            font-size: 22px;
+            margin-bottom: 15px;
+            color: white; 
+        }
+        
+        .stat-card p {
+            font-size: 28px;
+            font-weight: bold;
+            margin: 0;
+            color: white; 
+        }
+        
+        a {
+            color: #8B0000;
+            transition: color 0.3s;
+            text-decoration: none;
+        }
+        
+        a:hover {
+            color: #A52A2A;
+            text-decoration: underline;
+        }
+        
+        
+        h1, h2, h3 {
+            color: #8B0000;
+            margin-bottom: 15px;
+        }
+        
+        p {
+            margin-bottom: 15px;
+            color: #555;
+        }
+        
+        
+        img {
+            max-width: 100%;
+            height: auto;
+        }
+        
+       
+        .news-details-container {
+            background-color: #f8f9fa;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+            margin-bottom: 25px;
+        }
+        
+        .news-details-header {
+            text-align: center;
+            margin-bottom: 30px;
+            padding-bottom: 20px;
+            border-bottom: 2px solid #e0e0e0;
+        }
+        
+        .news-details-content {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 30px;
+        }
+        
+        .news-details-info {
+            background-color: white;
+            padding: 20px;
+            border-radius: 8px;
+            border: 1px solid #e0e0e0;
+        }
+        
+        .news-details-image {
+            text-align: center;
+        }
+        
+        .news-details-image img {
+            max-width: 100%;
+            max-height: 400px;
+            border-radius: 8px;
+            border: 3px solid #8B0000;
+        }
+        
+        .detail-row {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 15px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid #f0f0f0;
+        }
+        
+        .detail-label {
+            font-weight: bold;
+            color: #8B0000;
+            min-width: 120px;
+        }
+        
+        .detail-value {
+            color: #555;
+            text-align: left;
+            flex: 1;
+        }
+        
+        @media (max-width: 768px) {
+            .navbar ul {
+                flex-direction: column;
+                align-items: center;
+            }
+            
+            .navbar li {
+                margin: 8px 0;
+                width: 100%;
+                text-align: center;
+            }
+            
+            .dashboard-stats {
+                flex-direction: column;
+            }
+            
+            .stat-card {
+                margin: 10px 0;
+            }
+            
+            .table {
+                font-size: 14px;
+            }
+            
+            .table th, .table td {
+                padding: 10px;
+            }
+            
+            .container {
+                padding: 10px;
+            }
+            
+            .news-details-content {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <?php
+        
+        
+        // القائمة الرئيسية
+        if (isLoggedIn() && $page != 'login' && $page != 'register') {
+            echo '
+            <div class="logout">
+                <a href="?page=logout">تسجيل الخروج (' . $_SESSION['user_name'] . ')</a>
+            </div>
+            <div class="navbar">
+                <ul>
+                    <li><a href="?page=dashboard">الرئيسية</a></li>
+                    <li><a href="?page=add_category">إضافة فئة</a></li>
+                    <li><a href="?page=categories">عرض الفئات</a></li>
+                    <li><a href="?page=add_news">إضافة خبر</a></li>
+                    <li><a href="?page=news">أخباري</a></li>
+                    <li><a href="?page=deleted_news">الأخبار المحذوفة</a></li>
+                </ul>
+            </div>';
+        }
+        
+        // عرض محتوى الصفحة المطلوبة
+        switch ($page) {
+            case 'login':
+                if (isLoggedIn()) {
+                    header("Location: ?page=dashboard");
+                    exit();
+                }
+                ?>
+                <div class="header">
+                    <h1>تسجيل الدخول</h1>
+                </div>
+                
+                <div class="form-container">
+                    <?php if (isset($login_error)): ?>
+                        <div class="alert alert-danger"><?php echo $login_error; ?></div>
+                    <?php endif; ?>
+                    
+                    <form method="post" action="">
+                        <div class="form-group">
+                            <label for="email">البريد الإلكتروني</label>
+                            <input type="email" id="email" name="email" class="form-control" required>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label for="password">كلمة المرور</label>
+                            <input type="password" id="password" name="password" class="form-control" required>
+                        </div>
+                        
+                        <div class="form-group">
+                            <button type="submit" name="login" class="btn btn-primary">تسجيل الدخول</button>
+                        </div>
+                    </form>
+                    
+                    <p>ليس لديك حساب؟ <a href="?page=register">إنشاء حساب جديد</a></p>
+                </div>
+                <?php
+                break;
+                
+            case 'register':
+                if (isLoggedIn()) {
+                    header("Location: ?page=dashboard");
+                    exit();
+                }
+                ?>
+                <div class="header">
+                    <h1>إنشاء حساب جديد</h1>
+                </div>
+                
+                <div class="form-container">
+                    <?php if (isset($register_errors) && !empty($register_errors)): ?>
+                        <div class="alert alert-danger">
+                            <ul>
+                                <?php foreach ($register_errors as $error): ?>
+                                    <li><?php echo $error; ?></li>
+                                <?php endforeach; ?>
+                            </ul>
+                        </div>
+                    <?php endif; ?>
+                    
+                    <form method="post" action="">
+                        <div class="form-group">
+                            <label for="name">الاسم</label>
+                            <input type="text" id="name" name="name" class="form-control" required>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label for="email">البريد الإلكتروني</label>
+                            <input type="email" id="email" name="email" class="form-control" required>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label for="password">كلمة المرور</label>
+                            <input type="password" id="password" name="password" class="form-control" required>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label for="confirm_password">تأكيد كلمة المرور</label>
+                            <input type="password" id="confirm_password" name="confirm_password" class="form-control" required>
+                        </div>
+                        
+                        <div class="form-group">
+                            <button type="submit" name="register" class="btn btn-primary">إنشاء حساب</button>
+                        </div>
+                    </form>
+                    
+                    <p>لديك حساب بالفعل؟ <a href="?page=login">تسجيل الدخول</a></p>
+                </div>
+                <?php
+                break;
+                
+            case 'dashboard':
+                redirectIfNotLoggedIn();
+                $user_id = $_SESSION['user_id'];
+                
+                // إحصائيات للوحة التحكم (خاصة بالمستخدم فقط)
+                $stmt = $pdo->prepare("SELECT COUNT(*) as total_news FROM news WHERE is_deleted = 0 AND user_id = ?");
+                $stmt->execute([$user_id]);
+                $total_news = $stmt->fetch(PDO::FETCH_ASSOC)['total_news'];
+                
+                $stmt = $pdo->query("SELECT COUNT(*) as total_categories FROM categories");
+                $total_categories = $stmt->fetch(PDO::FETCH_ASSOC)['total_categories'];
+                
+                $stmt = $pdo->prepare("SELECT COUNT(*) as deleted_news FROM news WHERE is_deleted = 1 AND user_id = ?");
+                $stmt->execute([$user_id]);
+                $deleted_news = $stmt->fetch(PDO::FETCH_ASSOC)['deleted_news'];
+                
+                // الحصول على آخر الأخبار (خاصة بالمستخدم فقط)
+                $stmt = $pdo->prepare("SELECT n.*, c.name as category_name 
+                                     FROM news n 
+                                     JOIN categories c ON n.category_id = c.id 
+                                     WHERE n.is_deleted = 0 AND n.user_id = ?
+                                     ORDER BY n.created_at DESC 
+                                     LIMIT 5");
+                $stmt->execute([$user_id]);
+                $latest_news = $stmt->fetchAll(PDO::FETCH_ASSOC);
+                ?>
+                <div class="header">
+                    <h1>لوحة التحكم - مرحباً <?php echo $_SESSION['user_name']; ?></h1>
+                </div>
+                
+                <div class="dashboard-stats">
+                    <div class="stat-card">
+                        <h3>أخباري</h3>
+                        <p><?php echo $total_news; ?></p>
+                    </div>
+                    
+                    <div class="stat-card">
+                        <h3>إجمالي الفئات</h3>
+                        <p><?php echo $total_categories; ?></p>
+                    </div>
+                    
+                    <div class="stat-card">
+                        <h3>أخبار محذوفة</h3>
+                        <p><?php echo $deleted_news; ?></p>
+                    </div>
+                </div>
+                
+                <div class="form-container">
+                    <h2>آخر أخباري</h2>
+                    
+                    <?php if (empty($latest_news)): ?>
+                        <p>لا توجد أخبار حتى الآن. <a href="?page=add_news">أضف خبرك الأول</a></p>
+                    <?php else: ?>
+                        <table class="table">
+                            <thead>
+                                <tr>
+                                    <th>العنوان</th>
+                                    <th>الفئة</th>
+                                    <th>الصورة</th>
+                                    <th>التاريخ</th>
+                                    <th>الإجراءات</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php foreach ($latest_news as $news): ?>
+                                    <tr>
+                                        <td><?php echo $news['title']; ?></td>
+                                        <td><?php echo $news['category_name']; ?></td>
+                                        <td><img src="<?php echo $news['image']; ?>" alt="صورة الخبر" class="news-image"></td>
+                                        <td><?php echo date('Y-m-d', strtotime($news['created_at'])); ?></td>
+                                        <td>
+                                            <a href="?page=news_details&id=<?php echo $news['id']; ?>" class="btn btn-info">البيانات</a>
+                                            <a href="?page=edit_news&id=<?php echo $news['id']; ?>" class="btn btn-warning">تعديل</a>
+                                            <a href="?action=delete&id=<?php echo $news['id']; ?>" class="btn btn-danger" onclick="return confirm('هل أنت متأكد من حذف هذا الخبر؟')">حذف</a>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    <?php endif; ?>
+                </div>
+                <?php
+                break;
+                
+            case 'add_category':
+                redirectIfNotLoggedIn();
+                ?>
+                <div class="header">
+                    <h1>إضافة فئة جديدة</h1>
+                </div>
+                
+                <div class="form-container">
+                    <?php if (isset($category_error)): ?>
+                        <div class="alert alert-danger"><?php echo $category_error; ?></div>
+                    <?php endif; ?>
+                    
+                    <form method="post" action="">
+                        <div class="form-group">
+                            <label for="category_name">اسم الفئة</label>
+                            <input type="text" id="category_name" name="category_name" class="form-control" required>
+                        </div>
+                        
+                        <div class="form-group">
+                            <button type="submit" name="add_category" class="btn btn-primary">إضافة</button>
+                        </div>
+                    </form>
+                </div>
+                <?php
+                break;
+                
+            case 'categories':
+                redirectIfNotLoggedIn();
+                
+                $stmt = $pdo->query("SELECT * FROM categories ORDER BY created_at DESC");
+                $categories = $stmt->fetchAll(PDO::FETCH_ASSOC);
+                ?>
+                <div class="header">
+                    <h1>عرض الفئات</h1>
+                </div>
+                
+                <div class="form-container">
+                    <?php if (empty($categories)): ?>
+                        <p>لا توجد فئات حتى الآن.</p>
+                    <?php else: ?>
+                        <table class="table">
+                            <thead>
+                                <tr>
+                                    <th>#</th>
+                                    <th>اسم الفئة</th>
+                                    <th>تاريخ الإنشاء</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php foreach ($categories as $index => $category): ?>
+                                    <tr>
+                                        <td><?php echo $index + 1; ?></td>
+                                        <td><?php echo $category['name']; ?></td>
+                                        <td><?php echo date('Y-m-d', strtotime($category['created_at'])); ?></td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    <?php endif; ?>
+                </div>
+                <?php
+                break;
+                
+            case 'add_news':
+                redirectIfNotLoggedIn();
+                
+                $stmt = $pdo->query("SELECT * FROM categories ORDER BY name");
+                $categories = $stmt->fetchAll(PDO::FETCH_ASSOC);
+                ?>
+                <div class="header">
+                    <h1>إضافة خبر جديد</h1>
+                </div>
+                
+                <div class="form-container">
+                    <?php if (isset($news_errors) && !empty($news_errors)): ?>
+                        <div class="alert alert-danger">
+                            <ul>
+                                <?php foreach ($news_errors as $error): ?>
+                                    <li><?php echo $error; ?></li>
+                                <?php endforeach; ?>
+                            </ul>
+                        </div>
+                    <?php endif; ?>
+                    
+                    <form method="post" action="" enctype="multipart/form-data">
+                        <div class="form-group">
+                            <label for="title">عنوان الخبر</label>
+                            <input type="text" id="title" name="title" class="form-control" required>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label for="category_id">الفئة</label>
+                            <select id="category_id" name="category_id" class="form-control" required>
+                                <option value="">اختر الفئة</option>
+                                <?php foreach ($categories as $category): ?>
+                                    <option value="<?php echo $category['id']; ?>"><?php echo $category['name']; ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label for="details">تفاصيل الخبر</label>
+                            <textarea id="details" name="details" class="form-control" rows="5" required></textarea>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label for="image">صورة الخبر</label>
+                            <input type="file" id="image" name="image" class="form-control" required>
+                        </div>
+                        
+                        <div class="form-group">
+                            <button type="submit" name="add_news" class="btn btn-primary">إضافة</button>
+                        </div>
+                    </form>
+                </div>
+                <?php
+                break;
+                
+            case 'news':
+                redirectIfNotLoggedIn();
+                $user_id = $_SESSION['user_id'];
+                
+                // عرض أخبار المستخدم فقط
+                $stmt = $pdo->prepare("SELECT n.*, c.name as category_name 
+                                     FROM news n 
+                                     JOIN categories c ON n.category_id = c.id 
+                                     WHERE n.is_deleted = 0 AND n.user_id = ?
+                                     ORDER BY n.created_at DESC");
+                $stmt->execute([$user_id]);
+                $user_news = $stmt->fetchAll(PDO::FETCH_ASSOC);
+                ?>
+                <div class="header">
+                    <h1>أخباري</h1>
+                </div>
+                
+                <div class="form-container">
+                    <?php if (empty($user_news)): ?>
+                        <p>لا توجد أخبار حتى الآن. <a href="?page=add_news">أضف خبرك الأول</a></p>
+                    <?php else: ?>
+                        <table class="table">
+                            <thead>
+                                <tr>
+                                    <th>#</th>
+                                    <th>العنوان</th>
+                                    <th>الفئة</th>
+                                    <th>التفاصيل</th>
+                                    <th>الصورة</th>
+                                    <th>التاريخ</th>
+                                    <th>الإجراءات</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php foreach ($user_news as $index => $news): ?>
+                                    <tr>
+                                        <td><?php echo $index + 1; ?></td>
+                                        <td><?php echo $news['title']; ?></td>
+                                        <td><?php echo $news['category_name']; ?></td>
+                                        <td class="news-details"><?php echo $news['details']; ?></td>
+                                        <td><img src="<?php echo $news['image']; ?>" alt="صورة الخبر" class="news-image"></td>
+                                        <td><?php echo date('Y-m-d', strtotime($news['created_at'])); ?></td>
+                                        <td>
+                                            <a href="?page=news_details&id=<?php echo $news['id']; ?>" class="btn btn-info">البيانات</a>
+                                            <a href="?page=edit_news&id=<?php echo $news['id']; ?>" class="btn btn-warning">تعديل</a>
+                                            <a href="?action=delete&id=<?php echo $news['id']; ?>" class="btn btn-danger" onclick="return confirm('هل أنت متأكد من حذف هذا الخبر؟')">حذف</a>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    <?php endif; ?>
+                </div>
+                <?php
+                break;
+                
+            case 'deleted_news':
+                redirectIfNotLoggedIn();
+                $user_id = $_SESSION['user_id'];
+                
+                // عرض الأخبار المحذوفة للمستخدم فقط
+                $stmt = $pdo->prepare("SELECT n.*, c.name as category_name 
+                                     FROM news n 
+                                     JOIN categories c ON n.category_id = c.id 
+                                     WHERE n.is_deleted = 1 AND n.user_id = ?
+                                     ORDER BY n.created_at DESC");
+                $stmt->execute([$user_id]);
+                $deleted_news = $stmt->fetchAll(PDO::FETCH_ASSOC);
+                ?>
+                <div class="header">
+                    <h1>أخباري المحذوفة</h1>
+                </div>
+                
+                <div class="form-container">
+                    <?php if (empty($deleted_news)): ?>
+                        <p>لا توجد أخبار محذوفة.</p>
+                    <?php else: ?>
+                        <table class="table">
+                            <thead>
+                                <tr>
+                                    <th>#</th>
+                                    <th>العنوان</th>
+                                    <th>الفئة</th>
+                                    <th>التفاصيل</th>
+                                    <th>الصورة</th>
+                                    <th>التاريخ</th>
+                                    <th>الإجراءات</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php foreach ($deleted_news as $index => $news): ?>
+                                    <tr>
+                                        <td><?php echo $index + 1; ?></td>
+                                        <td><?php echo $news['title']; ?></td>
+                                        <td><?php echo $news['category_name']; ?></td>
+                                        <td class="news-details"><?php echo $news['details']; ?></td>
+                                        <td><img src="<?php echo $news['image']; ?>" alt="صورة الخبر" class="news-image"></td>
+                                        <td><?php echo date('Y-m-d', strtotime($news['created_at'])); ?></td>
+                                        <td>
+                                            <a href="?page=news_details&id=<?php echo $news['id']; ?>" class="btn btn-info">البيانات</a>
+                                            <a href="?action=restore&id=<?php echo $news['id']; ?>" class="btn btn-success">استعادة</a>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    <?php endif; ?>
+                </div>
+                <?php
+                break;
+                
+            case 'news_details':
+                redirectIfNotLoggedIn();
+                $user_id = $_SESSION['user_id'];
+                
+                if (!isset($_GET['id'])) {
+                    header("Location: ?page=news");
+                    exit();
+                }
+                
+                $news_id = clean($_GET['id']);
+                
+                // الحصول على بيانات الخبر مع معلومات المستخدم
+                $stmt = $pdo->prepare("SELECT n.*, c.name as category_name, u.name as user_name, u.id as user_id 
+                                     FROM news n 
+                                     JOIN categories c ON n.category_id = c.id 
+                                     JOIN users u ON n.user_id = u.id 
+                                     WHERE n.id = ? AND n.user_id = ?");
+                $stmt->execute([$news_id, $user_id]);
+                $news = $stmt->fetch(PDO::FETCH_ASSOC);
+                
+                if (!$news) {
+                    header("Location: ?page=news");
+                    exit();
+                }
+                ?>
+                <div class="header">
+                    <h1>بيانات الخبر</h1>
+                </div>
+                
+                <div class="news-details-container">
+                    <div class="news-details-header">
+                        <h2>تفاصيل الخبر رقم: <?php echo $news['id']; ?></h2>
+                    </div>
+                    
+                    <div class="news-details-content">
+                        <div class="news-details-info">
+                            <div class="detail-row">
+                                <span class="detail-label">رقم الخبر:</span>
+                                <span class="detail-value"><?php echo $news['id']; ?></span>
+                            </div>
+                            
+                            <div class="detail-row">
+                                <span class="detail-label">العنوان:</span>
+                                <span class="detail-value"><?php echo $news['title']; ?></span>
+                            </div>
+                            
+                            <div class="detail-row">
+                                <span class="detail-label">الفئة:</span>
+                                <span class="detail-value"><?php echo $news['category_name']; ?></span>
+                            </div>
+                            
+                            <div class="detail-row">
+                                <span class="detail-label">التفاصيل:</span>
+                                <span class="detail-value"><?php echo nl2br($news['details']); ?></span>
+                            </div>
+                            
+                            <div class="detail-row">
+                                <span class="detail-label">اسم المستخدم:</span>
+                                <span class="detail-value"><?php echo $news['user_name']; ?></span>
+                            </div>
+                            
+                            <div class="detail-row">
+                                <span class="detail-label">ID المستخدم:</span>
+                                <span class="detail-value"><?php echo $news['user_id']; ?></span>
+                            </div>
+                            
+                            <div class="detail-row">
+                                <span class="detail-label">تاريخ الإنشاء:</span>
+                                <span class="detail-value"><?php echo date('Y-m-d H:i:s', strtotime($news['created_at'])); ?></span>
+                            </div>
+                            
+                            <div class="detail-row">
+                                <span class="detail-label">آخر تحديث:</span>
+                                <span class="detail-value"><?php echo date('Y-m-d H:i:s', strtotime($news['updated_at'])); ?></span>
+                            </div>
+                            
+                            <div class="detail-row">
+                                <span class="detail-label">الحالة:</span>
+                                <span class="detail-value">
+                                    <?php echo ($news['is_deleted'] == 0) ? '<span style="color: green;">نشط</span>' : '<span style="color: red;">محذوف</span>'; ?>
+                                </span>
+                            </div>
+                        </div>
+                        
+                        <div class="news-details-image">
+                            <img src="<?php echo $news['image']; ?>" alt="صورة الخبر">
+                            <p style="margin-top: 15px; font-weight: bold;">صورة الخبر</p>
+                        </div>
+                    </div>
+                    
+                    <div style="text-align: center; margin-top: 30px;">
+                        <a href="?page=news" class="btn btn-primary">العودة إلى الأخبار</a>
+                        <a href="?page=edit_news&id=<?php echo $news['id']; ?>" class="btn btn-warning">تعديل الخبر</a>
+                    </div>
+                </div>
+                <?php
+                break;
+                
+            case 'edit_news':
+                redirectIfNotLoggedIn();
+                $user_id = $_SESSION['user_id'];
+                
+                if (!isset($_GET['id'])) {
+                    header("Location: ?page=news");
+                    exit();
+                }
+                
+                $news_id = clean($_GET['id']);
+                
+                // التأكد من أن الخبر يخص المستخدم الحالي
+                $stmt = $pdo->prepare("SELECT * FROM news WHERE id = ? AND user_id = ?");
+                $stmt->execute([$news_id, $user_id]);
+                $news = $stmt->fetch(PDO::FETCH_ASSOC);
+                
+                if (!$news) {
+                    header("Location: ?page=news");
+                    exit();
+                }
+                
+                $stmt = $pdo->query("SELECT * FROM categories ORDER BY name");
+                $categories = $stmt->fetchAll(PDO::FETCH_ASSOC);
+                ?>
+                <div class="header">
+                    <h1>تعديل الخبر</h1>
+                </div>
+                
+                <div class="form-container">
+                    <?php if (isset($edit_errors) && !empty($edit_errors)): ?>
+                        <div class="alert alert-danger">
+                            <ul>
+                                <?php foreach ($edit_errors as $error): ?>
+                                    <li><?php echo $error; ?></li>
+                                <?php endforeach; ?>
+                            </ul>
+                        </div>
+                    <?php endif; ?>
+                    
+                    <form method="post" action="" enctype="multipart/form-data">
+                        <input type="hidden" name="news_id" value="<?php echo $news['id']; ?>">
+                        
+                        <div class="form-group">
+                            <label for="title">عنوان الخبر</label>
+                            <input type="text" id="title" name="title" class="form-control" value="<?php echo $news['title']; ?>" required>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label for="category_id">الفئة</label>
+                            <select id="category_id" name="category_id" class="form-control" required>
+                                <?php foreach ($categories as $category): ?>
+                                    <option value="<?php echo $category['id']; ?>" <?php echo ($category['id'] == $news['category_id']) ? 'selected' : ''; ?>>
+                                        <?php echo $category['name']; ?>
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label for="details">تفاصيل الخبر</label>
+                            <textarea id="details" name="details" class="form-control" rows="5" required><?php echo $news['details']; ?></textarea>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label>الصورة الحالية</label>
+                            <div>
+                                <img src="<?php echo $news['image']; ?>" alt="صورة الخبر" style="max-width: 200px; max-height: 200px; border-radius: 8px; border: 2px solid #e0e0e0;">
+                            </div>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label for="image">تغيير الصورة (اختياري)</label>
+                            <input type="file" id="image" name="image" class="form-control">
+                        </div>
+                        
+                        <div class="form-group">
+                            <button type="submit" name="edit_news" class="btn btn-primary">حفظ التعديلات</button>
+                            <a href="?page=news_details&id=<?php echo $news['id']; ?>" class="btn btn-info">عرض البيانات</a>
+                            <a href="?page=news" class="btn btn-warning">إلغاء</a>
+                        </div>
+                    </form>
+                </div>
+                <?php
+                break;
+                
+            case 'logout':
+                
+                $_SESSION = array();
+                
+                
+                if (ini_get("session.use_cookies")) {
+                    $params = session_get_cookie_params();
+                    setcookie(session_name(), '', time() - 42000,
+                        $params["path"], $params["domain"],
+                        $params["secure"], $params["httponly"]
+                    );
+                }
+                
+               
+                session_destroy();
+                
+                // التوجيه إلى صفحة تسجيل الدخول
+                header("Location: ?page=login");
+                exit();
+                break;
+                
+            default:
+                header("Location: ?page=login");
+                exit();
+                break;
+        }
+        ?>
+    </div>
+    
+    <script>
+       
+        
+        //رسالة عشان يتاكد قبل الحذف انو المستخدم بدو يحذف
+        function confirmDelete() {
+            return confirm('هل أنت متأكد من حذف هذا الخبر؟');
+        }
+        
+        // التحقق من صحة النماذج
+        document.addEventListener('DOMContentLoaded', function() {
+            const forms = document.querySelectorAll('form');
+            
+            forms.forEach(form => {
+                form.addEventListener('submit', function(e) {
+                    const requiredFields = this.querySelectorAll('[required]');
+                    let isValid = true;
+                    
+                    requiredFields.forEach(field => {
+                        if (!field.value.trim()) {
+                            isValid = false;
+                            field.style.borderColor = '#DC143C';
+                        } else {
+                            field.style.borderColor = '#ddd';
+                        }
+                    });
+                    
+                    if (!isValid) {
+                        e.preventDefault();
+                        alert('يرجى ملء جميع الحقول المطلوبة');
+                    }
+                });
+            });
+            
+           
+            const newsImages = document.querySelectorAll('.news-image');
+            newsImages.forEach(img => {
+                img.addEventListener('mouseenter', function() {
+                    this.style.transform = 'scale(1.1)';
+                    this.style.transition = 'transform 0.3s';
+                    this.style.boxShadow = '0 4px 12px rgba(0, 0, 0, 0.2)';
+                });
+                
+                img.addEventListener('mouseleave', function() {
+                    this.style.transform = 'scale(1)';
+                    this.style.boxShadow = 'none';
+                });
+            });
+            
+           
+            const buttons = document.querySelectorAll('.btn');
+            buttons.forEach(btn => {
+                btn.addEventListener('mouseenter', function() {
+                    this.style.transform = 'translateY(-2px)';
+                });
+                
+                btn.addEventListener('mouseleave', function() {
+                    this.style.transform = 'translateY(0)';
+                });
+            });
+        });
+    </script>
+</body>
+</html>
+<?php ob_end_flush(); ?>
